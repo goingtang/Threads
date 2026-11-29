@@ -4,14 +4,15 @@ on:
   schedule:
     # 台灣時間 15:00（UTC 07:00），週一到週五
     - cron: "0 7 * * 1-5"
-  workflow_dispatch: # 允許手動觸發
+  workflow_dispatch:
     inputs:
       date:
         description: "指定日期（YYYYMMDD，留空為最新交易日）"
         required: false
 
 permissions:
-  contents: write # 允許 workflow 提交草稿回 repo
+  contents: write
+  issues: write # 允許建立 GitHub Issue
 
 jobs:
   generate:
@@ -28,8 +29,7 @@ jobs:
           python-version: "3.11"
 
       - name: 安裝依賴
-        run: |
-          pip install finlab pandas numpy python-dotenv
+        run: pip install finlab pandas numpy python-dotenv
 
       - name: 產生 Threads 草稿
         env:
@@ -41,31 +41,80 @@ jobs:
             python threads_daily_drafts.py
           fi
 
+      - name: 取得草稿資訊
+        id: draft
+        run: |
+          # 讀取 JSON 取得 metadata
+          JSON=$(ls -t drafts/threads_drafts_*.json 2>/dev/null | head -1)
+          if [ -z "$JSON" ]; then
+            echo "❌ 沒有產生草稿"
+            exit 1
+          fi
+          echo "json_path=$JSON" >> $GITHUB_OUTPUT
+
+          TRADE_DATE=$(python -c "import json; d=json.load(open('$JSON','r',encoding='utf-8')); print(d.get('display_date',''))")
+          DISPLAY_ROC=$(python -c "import json; d=json.load(open('$JSON','r',encoding='utf-8')); print(d.get('display_roc',''))")
+          TOTAL=$(python -c "import json; d=json.load(open('$JSON','r',encoding='utf-8')); print(len(d.get('posts',[])))")
+
+          echo "trade_date=$TRADE_DATE" >> $GITHUB_OUTPUT
+          echo "display_roc=$DISPLAY_ROC" >> $GITHUB_OUTPUT
+          echo "total_posts=$TOTAL" >> $GITHUB_OUTPUT
+
       - name: 提交草稿到 Repo
         run: |
           git config user.name "threads-bot"
           git config user.email "threads-bot@users.noreply.github.com"
-
-          # 只在新檔案時才 commit（避免空 commit）
           if git diff --quiet && git diff --cached --quiet && [ -z "$(git ls-files --others --exclude-standard drafts/)" ]; then
             echo "沒有新草稿，跳過 commit"
             exit 0
           fi
-
           git add drafts/
           git commit -m "📝 每日 Threads 草稿 - $(date +%Y-%m-%d)"
           git push
 
-      - name: 摘要輸出（方便在手機上看）
-        if: always()
-        run: |
-          echo "## 📝 今日 Threads 草稿" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          for f in drafts/threads_drafts_*.md; do
-            if [ -f "$f" ]; then
-              echo "📄 $(basename $f)" >> $GITHUB_STEP_SUMMARY
-              echo '```' >> $GITHUB_STEP_SUMMARY
-              cat "$f" >> $GITHUB_STEP_SUMMARY
-              echo '```' >> $GITHUB_STEP_SUMMARY
-            fi
-          done
+      - name: 建立審閱 Issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const draftJson = '${{ steps.draft.outputs.json_path }}';
+            const data = JSON.parse(fs.readFileSync(draftJson, 'utf-8'));
+            const posts = data.posts || [];
+
+            // 產生 Issue 內文
+            let body = `## 📊 今日數據摘要\n\n`;
+            const market = data.data_snapshot?.market || {};
+            const inst = data.data_snapshot?.institutional || {};
+
+            if (market && !market.error) {
+              body += `- **指數**：${market.index?.toLocaleString() || 'N/A'} 點`;
+              body += `  ${market.direction || ''} ${Math.abs(market.change || 0)} 點（${market.change_pct > 0 ? '+' : ''}${market.change_pct}%）\n`;
+              body += `- **成交量**：${market.volume_billion?.toLocaleString() || 'N/A'} 億元\n`;
+            }
+            if (inst && !inst.error) {
+              body += `- **外資**：${(inst.foreign_today||0).toLocaleString()} 張`;
+              body += ` | **投信**：${(inst.trust_today||0).toLocaleString()} 張\n`;
+            }
+            body += `\n---\n\n## 📝 ${posts.length} 則貼文草稿\n\n`;
+
+            for (const p of posts) {
+              body += `### ${p.order}. ${p.title}\n\n`;
+              body += '```\n' + p.content + '\n```\n\n';
+              body += `📏 ${p.char_count} 字 | 🏷️ ${p.category}\n\n`;
+            }
+
+            body += `---\n\n`;
+            body += `## 🚀 如何發布\n\n`;
+            body += `審閱沒問題的話，**留言 \`/publish\`** 系統會自動發布到 Threads。\n\n`;
+            body += `> ⚠️ 發布前請確認 Threads API 已設定（THREADS_USER_ID + THREADS_ACCESS_TOKEN）\n`;
+
+            // 建立 Issue
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `📝 Threads 草稿審閱 - ${{ steps.draft.outputs.trade_date || steps.draft.outputs.display_roc || 'latest' }}`,
+              body: body,
+              labels: ['draft', 'pending-review'],
+            });
+
+            console.log(`✅ Issue 已建立：${issue.data.html_url}`);

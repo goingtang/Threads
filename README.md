@@ -9,30 +9,67 @@
 - 🤖 可選用 Ollama LLM 潤稿
 - 📄 輸出 JSON（程式讀取）+ Markdown（人類審閱）
 
-## ☁️ 全自動雲端執行（GitHub Actions）
+## 🚀 一鍵發布流程
 
-**不需要開電腦，每天自動產生草稿並推回 Repo。**
-
-### 設定步驟
-
-1. **把這個 Repo 推到 GitHub**
-```bash
-gh repo create threads-daily-system --public --source=. --push
+```
+每天 15:00 自動產生草稿
+       ↓
+  GitHub Issue 自動建立（含完整草稿）
+       ↓
+  你手機收到 GitHub 通知 🔔
+       ↓
+  打開審閱，沒問題留言 /publish
+       ↓
+  🤖 自動發布到 @kimtalk888 Threads
+       ↓
+  Issue 自動關閉 ✅
 ```
 
-2. **設定 API Token 為 GitHub Secret**
-```bash
-gh secret set FINLAB_API_TOKEN --body="你的FinLab_API_Token"
-```
-> 或到 GitHub Repo → Settings → Secrets and variables → Actions → New repository secret
+### 設定 Threads API（一次性）
 
-3. **完成！** 系統會在台灣時間週一至週五 **15:00** 自動執行，產生的草稿會自動 commit 回 `drafts/` 目錄。
+**1. 建立 Meta 應用程式**
+- 到 https://developers.facebook.com/ → 建立應用程式
+- 類型選「Consumer」或「None / 無」
+- 在應用程式設定 → 新增「Threads」產品
+
+**2. 取得 Threads User ID**
+- 應用程式 → Threads → API 設定
+- 點「Generate Token」→ 選擇你的 Instagram 專業帳號
+- 複製 User ID（一串數字）
+
+**3. 取得長期 Access Token**
+- 用短期 token 換長期 token：
+```bash
+curl -X GET "https://graph.threads.net/v1.0/access_token?grant_type=th_exchange_token&client_secret={app-secret}&access_token={short-token}"
+```
+- 長期 token 有效期 60 天，到期需手動刷新
+
+**4. 設定 GitHub Secrets**
+```bash
+gh secret set THREADS_USER_ID --body="你的User_ID"
+gh secret set THREADS_ACCESS_TOKEN --body="你的長期Token"
+```
+
+---
+
+## ☁️ 全自動雲端執行
+
+**不需要開電腦。設定完 Secret 後一切自動。**
+
+| Secret | 用途 | 必要 |
+|--------|------|------|
+| `FINLAB_API_TOKEN` | 台股數據 | ✅ |
+| `THREADS_USER_ID` | Threads 發布 | ✅（自動發布） |
+| `THREADS_ACCESS_TOKEN` | Threads 驗證 | ✅（自動發布） |
 
 ### 手動觸發
-到 GitHub Repo → Actions → Threads 每日發文草稿 → Run workflow
+Actions → Threads 每日發文草稿 → Run workflow
 
-### 在手機上看草稿
-打開 `https://github.com/goingtang/threads-daily-system/tree/main/drafts`，點每天的 `.md` 檔即可審閱。
+### 審閱方式
+- **手機**：GitHub 通知 → 打開 Issue → 留言 `/publish`
+- **電腦**：同上，或直接看 `drafts/*.md`
+
+---
 
 ## 快速開始（本機執行）
 
