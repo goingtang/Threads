@@ -1,0 +1,71 @@
+name: Threads 每日發文草稿
+
+on:
+  schedule:
+    # 台灣時間 15:00（UTC 07:00），週一到週五
+    - cron: "0 7 * * 1-5"
+  workflow_dispatch: # 允許手動觸發
+    inputs:
+      date:
+        description: "指定日期（YYYYMMDD，留空為最新交易日）"
+        required: false
+
+permissions:
+  contents: write # 允許 workflow 提交草稿回 repo
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 檢出程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安裝依賴
+        run: |
+          pip install finlab pandas numpy python-dotenv
+
+      - name: 產生 Threads 草稿
+        env:
+          FINLAB_API_TOKEN: ${{ secrets.FINLAB_API_TOKEN }}
+        run: |
+          if [ -n "${{ github.event.inputs.date }}" ]; then
+            python threads_daily_drafts.py --date "${{ github.event.inputs.date }}"
+          else
+            python threads_daily_drafts.py
+          fi
+
+      - name: 提交草稿到 Repo
+        run: |
+          git config user.name "threads-bot"
+          git config user.email "threads-bot@users.noreply.github.com"
+
+          # 只在新檔案時才 commit（避免空 commit）
+          if git diff --quiet && git diff --cached --quiet && [ -z "$(git ls-files --others --exclude-standard drafts/)" ]; then
+            echo "沒有新草稿，跳過 commit"
+            exit 0
+          fi
+
+          git add drafts/
+          git commit -m "📝 每日 Threads 草稿 - $(date +%Y-%m-%d)"
+          git push
+
+      - name: 摘要輸出（方便在手機上看）
+        if: always()
+        run: |
+          echo "## 📝 今日 Threads 草稿" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          for f in drafts/threads_drafts_*.md; do
+            if [ -f "$f" ]; then
+              echo "📄 $(basename $f)" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+              cat "$f" >> $GITHUB_STEP_SUMMARY
+              echo '```' >> $GITHUB_STEP_SUMMARY
+            fi
+          done

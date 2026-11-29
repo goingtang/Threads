@@ -1,0 +1,19 @@
+# 環境變數（含 API Token），只忽略實際 .env
+.env
+!.env.example
+
+# 輸出草稿目錄（由 GitHub Actions 自動產生，本地開發保留）
+# drafts/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
