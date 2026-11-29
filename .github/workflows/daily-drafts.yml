@@ -73,6 +73,7 @@ jobs:
           git push
 
       - name: 建立審閱 Issue
+        id: issue
         uses: actions/github-script@v7
         with:
           script: |
@@ -118,3 +119,13 @@ jobs:
             });
 
             console.log(`✅ Issue 已建立：${issue.data.html_url}`);
+            core.setOutput('issue_url', issue.data.html_url);
+
+      - name: 發送 Gmail 通知
+        if: success()
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: kimtalk888@gmail.com
+        run: |
+          python send_draft_email.py "${{ steps.draft.outputs.json_path }}" --issue-url "${{ steps.issue.outputs.issue_url }}"
