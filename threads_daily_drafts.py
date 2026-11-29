@@ -583,6 +583,73 @@ def generate_drafts(data: dict[str, Any]) -> list[dict[str, Any]]:
     return final_drafts
 
 
+def generate_single_draft(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """將所有數據濃縮成 1 則 Threads 貼文（< 500 字）"""
+    lines = []
+
+    # 大盤
+    market = data.get("market")
+    if market and "error" not in market:
+        lines.append(
+            f"{market['arrow']} 台股 {market['index']:,.0f}（{fmt_pct(market['change_pct'])}）"
+            f"｜成交 {market['volume_billion']:,.0f} 億"
+        )
+
+    # 法人（用萬張簡化）
+    inst = data.get("institutional")
+    if inst and "error" not in inst:
+        f_wan = inst["foreign_today"] / 10000
+        t_wan = inst["trust_today"] / 10000
+        lines.append(f"\n🏦 外資 {f_wan:+.1f} 萬張｜投信 {t_wan:+.1f} 萬張")
+        # 外資買超重點（只取名稱，去掉代號和張數）
+        if inst.get("top_foreign_buy"):
+            names = []
+            for item in inst["top_foreign_buy"][:3]:
+                # 格式："國泰金(2882) +19902張" → 取括號前的名稱
+                name = item.split("(")[0].strip()
+                if name and not name[0].isdigit():
+                    names.append(name)
+            if names:
+                lines.append(f"買超：{'、'.join(names)}")
+
+    # 類股（各取前 2）
+    sectors = data.get("sectors")
+    if sectors and "error" not in sectors:
+        top = sectors.get("top_3", [])[:2]
+        bot = sectors.get("bottom_3", [])[-2:]
+        if top:
+            top_str = "、".join(f"{s['name']} {fmt_pct(s['chg'])}" for s in top)
+            lines.append(f"\n🔥 {top_str}")
+        if bot:
+            bot_str = "、".join(f"{s['name']} {fmt_pct(s['chg'])}" for s in bot)
+            lines.append(f"💚 {bot_str}")
+
+    # 焦點個股（只取名稱）
+    movers = data.get("movers")
+    if movers and "error" not in movers:
+        gainers = movers.get("top_gainers", [])[:3]
+        if gainers:
+            names = [g["name"] for g in gainers]
+            lines.append(f"\n📌 {'、'.join(names)} 領漲")
+
+    # 風險提醒
+    lines.append("\n⚠️ 盤後數據整理，非投資建議")
+
+    content = "\n".join(lines)
+
+    # 確保不超過 500 字
+    if len(content) > 500:
+        content = content[:497] + "..."
+
+    return [{
+        "order": 1,
+        "title": "📊 台股盤後快報",
+        "content": content,
+        "char_count": len(content),
+        "category": "daily_summary",
+    }]
+
+
 # ══════════════════════════════════════════════════════════
 # 3. LLM 潤稿層（選用）
 # ══════════════════════════════════════════════════════════
@@ -765,6 +832,8 @@ def main():
     parser.add_argument("--llm", action="store_true", help="啟用 Ollama 潤稿")
     parser.add_argument("--print", action="store_true", dest="print_only",
                         help="僅列印不存檔")
+    parser.add_argument("--multi", action="store_true",
+                        help="產生多則串文（預設為單則濃縮貼文）")
     args = parser.parse_args()
 
     print("\n🚀 Threads 每日發文草稿系統")
@@ -807,9 +876,12 @@ def main():
         print("\n❌ 所有數據取得失敗，無法產生草稿。請檢查 FINLAB_API_TOKEN 和網路連線。")
         sys.exit(1)
 
-    # 4. 產生草稿
+    # 4. 產生草稿（預設單則，--multi 改用串文）
     print("\n✍️ 正在產生草稿...")
-    drafts = generate_drafts(data_snapshot)
+    if args.multi:
+        drafts = generate_drafts(data_snapshot)
+    else:
+        drafts = generate_single_draft(data_snapshot)
     print(f"  產生了 {len(drafts)} 則貼文草稿")
 
     # 5. LLM 潤稿（選用）
